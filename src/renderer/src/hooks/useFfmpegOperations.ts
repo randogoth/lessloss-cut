@@ -609,8 +609,12 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     invariant(filePath != null);
     await assertFileExists(filePath);
 
-    if (encodePreset != null && !(await isEncoderAvailable(encodePreset.videoEncoder))) {
-      throw new UserFacingError(i18n.t('The FFmpeg used by LosslessCut does not have the "{{encoder}}" encoder, which is needed for the {{preset}} preset.', { encoder: encodePreset.videoEncoder, preset: encodePreset.name }));
+    if (encodePreset != null) {
+      const available = await Promise.all(encodePreset.encoders.map(async (encoder) => isEncoderAvailable(encoder)));
+      const missingEncoder = encodePreset.encoders.find((_encoder, index) => !available[index]);
+      if (missingEncoder != null) {
+        throw new UserFacingError(i18n.t('The FFmpeg used by LosslessCut does not have the "{{encoder}}" encoder, which is needed for the {{preset}} preset.', { encoder: missingEncoder, preset: encodePreset.name }));
+      }
     }
 
     const chaptersPath = await writeChaptersFfmetadata(outputDir, chapters);
