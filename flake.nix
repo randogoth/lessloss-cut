@@ -1,5 +1,5 @@
 {
-  description = "LosslessCut development environment";
+  description = "LosslessCut package and development environment";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
@@ -13,8 +13,25 @@
         "aarch64-darwin"
       ];
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+      linuxSystems = builtins.filter (nixpkgs.lib.hasSuffix "-linux") systems;
     in
     {
+      # The app, see nix/package.nix. Linux only: on macOS, use the official builds.
+      packages = nixpkgs.lib.genAttrs linuxSystems (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+        in
+        rec {
+          # Keep electron and ffmpeg in sync with the devShell below
+          losslesscut = pkgs.callPackage ./nix/package.nix {
+            electron = pkgs.electron_45;
+            ffmpeg = pkgs.ffmpeg_9-full;
+          };
+          default = losslesscut;
+        }
+      );
+
       devShells = forAllSystems (
         pkgs:
         let
