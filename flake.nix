@@ -49,12 +49,15 @@
                 export ELECTRON_OVERRIDE_DIST_PATH=${electron}/bin
                 export ELECTRON_EXEC_PATH=${electron}/bin/electron
               ''}
-              # Link the Nix ffmpeg/ffprobe where the app looks for them in dev, unless already downloaded
-              if [ ! -e ${ffDir}/ffmpeg ]; then
-                mkdir -p ${ffDir}
-                ln -sfn ${lib.getExe' ffmpeg "ffmpeg"} ${ffDir}/ffmpeg
-                ln -sfn ${lib.getExe' ffmpeg "ffprobe"} ${ffDir}/ffprobe
+              # Link the Nix ffmpeg/ffprobe where the app looks for them in dev, unless already downloaded.
+              # Only when the shell is started inside the repo, and not in some other directory (`nix develop /path/to/repo`)
+              root=$(git rev-parse --show-toplevel 2>/dev/null || true)
+              if [ -n "$root" ] && [ -f "$root/script/downloadFfmpeg.ts" ] && [ ! -e "$root/${ffDir}/ffmpeg" ]; then
+                mkdir -p "$root/${ffDir}"
+                ln -sfn ${lib.getExe' ffmpeg "ffmpeg"} "$root/${ffDir}/ffmpeg"
+                ln -sfn ${lib.getExe' ffmpeg "ffprobe"} "$root/${ffDir}/ffprobe"
               fi
+              unset root
             '';
           };
         }
