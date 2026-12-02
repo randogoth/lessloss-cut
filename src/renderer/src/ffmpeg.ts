@@ -548,6 +548,13 @@ export async function runFfmpegStartupCheck() {
 // https://superuser.com/questions/543589/information-about-ffmpeg-command-line-options
 export const getExperimentalArgs = (ffmpegExperimental: boolean) => (ffmpegExperimental ? ['-strict', 'experimental'] : []);
 
+// Not all ffmpeg builds have all encoders, e.g. `hap` needs ffmpeg to be built with libsnappy.
+// Note: `ffmpeg -h encoder=x` exits with code 0 even if the encoder is not found.
+export async function isEncoderAvailable(encoder: string) {
+  const { stdout } = await runFfmpeg(['-hide_banner', '-h', `encoder=${encoder}`], undefined, { logCli: false });
+  return decodeText(stdout).includes(`Encoder ${encoder} [`);
+}
+
 export const getVideoTimescaleArgs = (videoTimebase: number | undefined) => (videoTimebase != null ? ['-video_track_timescale', String(videoTimebase)] : []);
 
 export async function createChaptersFromSegments({ paths, defaultChapterNames, useFileChapters }: {

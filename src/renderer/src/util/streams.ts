@@ -126,14 +126,16 @@ export const hasStreamEdits = (params: StreamParams | undefined) => params != nu
 
 export const hasFileEdits = (params: FileParams | undefined) => params != null && (Object.keys(params.metadata).length > 0 || Boolean(params.offset));
 
-type GetVideoArgsFn = (a: { streamIndex: number, outputIndex: number }) => string[] | undefined;
+// returns the codec args for a stream to encode it, or undefined to copy it
+type GetStreamArgsFn = (a: { streamIndex: number, outputIndex: number }) => string[] | undefined;
 
-function getPerStreamFlags({ stream, outputIndex, outFormat, manuallyCopyDisposition = false, getVideoArgs = () => undefined, needFlac }: {
+function getPerStreamFlags({ stream, outputIndex, outFormat, manuallyCopyDisposition = false, getVideoArgs = () => undefined, getAudioArgs = () => undefined, needFlac }: {
   stream: LiteFFprobeStream,
   outputIndex: number,
   outFormat: string | undefined,
   manuallyCopyDisposition?: boolean | undefined,
-  getVideoArgs?: GetVideoArgsFn | undefined,
+  getVideoArgs?: GetStreamArgsFn | undefined,
+  getAudioArgs?: GetStreamArgsFn | undefined,
   needFlac: boolean | undefined,
 }) {
   let args: string[] = [];
@@ -172,12 +174,15 @@ function getPerStreamFlags({ stream, outputIndex, outFormat, manuallyCopyDisposi
       addCodecArgs('copy');
     }
   } else if (stream.codec_type === 'audio') {
-    // pcm_bluray should only ever be put in Blu-ray-style m2ts files, Matroska has no format mapping for it anyway.
-    // Use normal PCM (ie. pcm_s16le or pcm_s24le depending on bitdepth).
-    // https://forum.doom9.org/showthread.php?t=174718
-    // https://github.com/mifi/lossless-cut/issues/476
-    // ffmpeg cannot encode pcm_bluray
-    if (stream.codec_name === 'pcm_bluray' && outFormat !== 'mpegts') {
+    const audioArgs = getAudioArgs({ streamIndex: stream.index, outputIndex });
+    if (audioArgs) {
+      args = [...audioArgs];
+    } else if (stream.codec_name === 'pcm_bluray' && outFormat !== 'mpegts') {
+      // pcm_bluray should only ever be put in Blu-ray-style m2ts files, Matroska has no format mapping for it anyway.
+      // Use normal PCM (ie. pcm_s16le or pcm_s24le depending on bitdepth).
+      // https://forum.doom9.org/showthread.php?t=174718
+      // https://github.com/mifi/lossless-cut/issues/476
+      // ffmpeg cannot encode pcm_bluray
       addCodecArgs('pcm_s24le');
     } else if (stream.codec_name === 'pcm_dvd' && outFormat != null && ['matroska', 'mov'].includes(outFormat)) {
       // https://github.com/mifi/lossless-cut/discussions/2092
@@ -228,13 +233,14 @@ export const getStreamById = ({ allFilesMeta, streamId, path }: {
   path: string,
 }) => allFilesMeta?.[path]?.streams.find((s) => s.index === streamId);
 
-export function getMapStreamsArgs({ startIndex = 0, outFormat, allFilesMeta, copyFileStreams, manuallyCopyDisposition, getVideoArgs, needFlac }: {
+export function getMapStreamsArgs({ startIndex = 0, outFormat, allFilesMeta, copyFileStreams, manuallyCopyDisposition, getVideoArgs, getAudioArgs, needFlac }: {
   startIndex?: number,
   outFormat: string | undefined,
   allFilesMeta: AllFilesStreamMeta,
   copyFileStreams: CopyfileStreams,
   manuallyCopyDisposition?: boolean,
-  getVideoArgs?: GetVideoArgsFn,
+  getVideoArgs?: GetStreamArgsFn,
+  getAudioArgs?: GetStreamArgsFn,
   needFlac?: boolean,
 }) {
   let args: string[] = [];
@@ -248,7 +254,7 @@ export function getMapStreamsArgs({ startIndex = 0, outFormat, allFilesMeta, cop
       args = [
         ...args,
         '-map', `${fileIndex}:${streamId}`,
-        ...getPerStreamFlags({ stream, outputIndex, outFormat, manuallyCopyDisposition, getVideoArgs, needFlac }),
+        ...getPerStreamFlags({ stream, outputIndex, outFormat, manuallyCopyDisposition, getVideoArgs, getAudioArgs, needFlac }),
       ];
       outputIndex += 1;
     });

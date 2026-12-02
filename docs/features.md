@@ -71,6 +71,7 @@ Lossless cuts can only start at a keyframe, so a cut starts at the keyframe befo
 
 - Opens almost any format FFmpeg can read. Files that the built-in player can't play are played through FFmpeg automatically, while the export is still lossless from the original file.
 - Losslessly remux video/audio into a different container (file) format
+- Export segments re-encoded (frame accurate, but not lossless) with an encode preset from the output format list: HAP, HAP Alpha or HAP Q in MOV, for media servers and VJ software (needs an FFmpeg built with libsnappy, not included in the macOS builds)
 - Fix an incorrect file duration
 - Output file names from a customizable template
 - Take full-resolution snapshots from videos as JPEG/PNG (low or high quality), or copy them to the clipboard

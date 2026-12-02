@@ -11,6 +11,7 @@ import Checkbox from './Checkbox';
 import type { FileFfprobeMeta } from '../ffmpeg';
 import { readFileFfprobeMeta, getDefaultOutFormat, mapRecommendedDefaultFormat } from '../ffmpeg';
 import OutputFormatSelect from './OutputFormatSelect';
+import { parseEncodePresetValue } from '../encodePresets';
 import useUserSettings from '../hooks/useUserSettings';
 import { isMov } from '../util/streams';
 import { getOutDir, readFileStats } from '../util';
@@ -202,7 +203,8 @@ function ConcatDialog({ isShown, onHide, paths, mergedFileTemplate: storedMerged
       // state mutations:
 
       setDetectedFileFormat(fileFormatNew);
-      if (outFormatLocked) {
+      // merging only copies streams, so a locked encode preset doesn't apply here
+      if (outFormatLocked && parseEncodePresetValue(outFormatLocked) == null) {
         setFileFormat(outFormatLocked);
       } else {
         setFileFormat(mapRecommendedDefaultFormat({ sourceFormat: fileFormatNew, streams: firstFileMeta.ffprobeMeta.streams }).format);

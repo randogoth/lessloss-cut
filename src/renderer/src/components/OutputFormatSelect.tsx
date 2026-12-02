@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import type { FfmpegFormat } from '../outFormats';
 import allOutFormats from '../outFormats';
+import { encodePresetIds, encodePresets, getEncodePresetValue } from '../encodePresets';
 import { withBlur } from '../util';
 import Select from './Select';
 
@@ -17,12 +18,14 @@ function renderFormatOptions(formats: FfmpegFormat[]) {
   ));
 }
 
-function OutputFormatSelect({ style, disabled, detectedFileFormat, fileFormat, onOutputFormatUserChange }: {
+function OutputFormatSelect({ style, disabled, detectedFileFormat, fileFormat, onOutputFormatUserChange, showEncodePresets = false }: {
   style: CSSProperties,
   disabled?: boolean,
   detectedFileFormat?: string | undefined,
+  // the format, or the value of the selected encode preset (see encodePresets.ts)
   fileFormat?: string | undefined,
   onOutputFormatUserChange: (a: string) => void,
+  showEncodePresets?: boolean,
 }) {
   const { t } = useTranslation();
 
@@ -41,6 +44,15 @@ function OutputFormatSelect({ style, disabled, detectedFileFormat, fileFormat, o
         <option key={detectedFileFormat} value={detectedFileFormat}>
           {detectedFileFormat} - {(allOutFormats as Record<string, string>)[detectedFileFormat]} {t('(detected)')}
         </option>
+      )}
+
+      {showEncodePresets && (
+        <>
+          <option key="disabledPresets" value="" disabled>--- {t('Encode presets (lossy):')} ---</option>
+          {encodePresetIds.map((id) => (
+            <option key={id} value={getEncodePresetValue(id)}>{encodePresets[id].name} - {encodePresets[id].description} ({encodePresets[id].format})</option>
+          ))}
+        </>
       )}
 
       <option key="disabled2" value="" disabled>--- {t('Common video/audio formats:')} ---</option>

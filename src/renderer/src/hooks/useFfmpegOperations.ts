@@ -5,8 +5,8 @@ import invariant from 'tiny-invariant';
 import i18n from 'i18next';
 
 import { getSuffixedOutPath, transferTimestamps, getOutFileExtension, getOutDir, getHtml5ifiedPath, unlinkWithRetry, getFrameDuration, isMac, html5ifiedPrefix, html5dummySuffix, assertFileExists, decodeText, isExecaError, getStdioString } from '../util';
-import { isCuttingStart, isCuttingEnd, runFfmpegWithProgress, getFfCommandLine, getDuration, createChaptersFromSegments, readFileFfprobeMeta, getExperimentalArgs, getVideoTimescaleArgs, logStdoutStderr, runFfmpegConcat, RefuseOverwriteError, runFfmpeg } from '../ffmpeg';
-import { flacEncodeArgs, getEffectiveAvoidNegativeTs, getKeyframeCutSeekCompensation, getMapStreamsArgs, getStreamIdsToCopy, isCopyingOnlyAudioStreams, isCropActive, isAspectRatioActive } from '../util/streams';
+import { isCuttingStart, isCuttingEnd, runFfmpegWithProgress, getFfCommandLine, getDuration, createChaptersFromSegments, readFileFfprobeMeta, getExperimentalArgs, getVideoTimescaleArgs, logStdoutStderr, runFfmpegConcat, RefuseOverwriteError, runFfmpeg, isEncoderAvailable } from '../ffmpeg';
+import { flacEncodeArgs, getEffectiveAvoidNegativeTs, getKeyframeCutSeekCompensation, getMapStreamsArgs, getStreamIdsToCopy, isCopyingOnlyAudioStreams, isCropActive, isAspectRatioActive, getRealVideoStreams, getVideoTimebase } from '../util/streams';
 import { needsSmartCut, getCodecParams } from '../smartcut';
 import { getGuaranteedSegments, isDurationValid } from '../segments';
 import type { FFprobeStream } from '../../../common/ffprobe';
@@ -14,6 +14,7 @@ import type { AvoidNegativeTs, FfmpegHwAccel, Html5ifyMode, PreserveMetadata } f
 import { deleteDispositionValue } from '../types';
 import type { AllFilesMeta, Chapter, CopyfileStreams, LiteFFprobeStream, ParamsByFile, SegmentToExport } from '../types';
 import type { LossyMode } from '../../../main';
+import type { EncodePreset } from '../encodePresets';
 import { UserFacingError } from '../../errors';
 import mainApi from '../mainApi';
 import { formatFfmpegNumber, getFixChannelLayoutFilter, getHwaccelArgs, hasCustomChannelLayout } from '../../../common/util';
@@ -95,13 +96,14 @@ export async function maybeMkDeepOutDir({ outputDir, fileOutPath }: { outputDir:
 }
 
 
-function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, treatOutputFileModifiedTimeAsStart, isEncoding, lossyMode, enableOverwriteOutput, outputPlaybackRate, cutFromAdjustmentFrames, cutToAdjustmentFrames, appendLastCommandsLog, encCustomBitrate, appendFfmpegCommandLog, ffmpegHwaccel }: {
+function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, treatOutputFileModifiedTimeAsStart, isEncoding, lossyMode, encodePreset, enableOverwriteOutput, outputPlaybackRate, cutFromAdjustmentFrames, cutToAdjustmentFrames, appendLastCommandsLog, encCustomBitrate, appendFfmpegCommandLog, ffmpegHwaccel }: {
   filePath: string | undefined,
   treatInputFileModifiedTimeAsStart: boolean,
   treatOutputFileModifiedTimeAsStart: boolean | null | undefined,
   enableOverwriteOutput: boolean,
   isEncoding: boolean,
   lossyMode: LossyMode | undefined,
+  encodePreset: EncodePreset | undefined,
   outputPlaybackRate: number,
   cutFromAdjustmentFrames: number,
   cutToAdjustmentFrames: number,
@@ -508,42 +510,32 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
   }, [appendFfmpegCommandLog, cutFromAdjustmentFrames, cutToAdjustmentFrames, filePath, getOutputPlaybackRateArgs, treatInputFileModifiedTimeAsStart, treatOutputFileModifiedTimeAsStart]);
 
   // inspired by https://gist.github.com/fernandoherreradelasheras/5eca67f4200f1a7cc8281747da08496e
-  const cutEncodeSmartPart = useCallback(async ({ cutFrom, cutTo, outPath, outFormat, videoCodec, videoBitrate, videoTimebase, allFilesMeta, copyFileStreams, videoStreamIndex, ffmpegExperimental, hasBFrames }: {
+  const cutEncodeSmartPart = useCallback(async ({ cutFrom, cutTo, outPath, outFormat, getVideoEncodeArgs, getAudioEncodeArgs, encodeArgs = [], videoTimebase, allFilesMeta, copyFileStreams, videoStreamIndex, ffmpegExperimental, onProgress }: {
     cutFrom: number,
     cutTo: number,
     outPath: string,
     outFormat: string,
-    videoCodec: string,
-    videoBitrate: number,
-    videoTimebase: number,
+    // codec args for the encoded video stream
+    getVideoEncodeArgs: (outputIndex: number) => string[],
+    // codec args for audio streams, if they should be encoded instead of copied
+    getAudioEncodeArgs?: ((outputIndex: number) => string[]) | undefined,
+    // other output args for the encoding
+    encodeArgs?: string[],
+    videoTimebase: number | undefined,
     allFilesMeta: AllFilesMeta,
     copyFileStreams: CopyfileStreams,
     videoStreamIndex: number,
     ffmpegExperimental: boolean,
-    hasBFrames: number | undefined,
+    onProgress?: ((p: number) => void) | undefined,
   }) => {
     invariant(filePath != null);
-
-    function getVideoArgs({ streamIndex, outputIndex }: { streamIndex: number, outputIndex: number }) {
-      if (streamIndex !== videoStreamIndex) return undefined;
-
-      const args = [
-        `-c:${outputIndex}`, videoCodec,
-        `-b:${outputIndex}`, String(videoBitrate),
-      ];
-
-      // seems like ffmpeg handles this itself well when encoding same source file
-      // if (videoLevel != null) args.push(`-level:${outputIndex}`, videoLevel);
-      // if (videoProfile != null) args.push(`-profile:${outputIndex}`, videoProfile);
-
-      return args;
-    }
 
     const mapStreamsArgs = getMapStreamsArgs({
       allFilesMeta,
       copyFileStreams,
       outFormat,
-      getVideoArgs,
+      getVideoArgs: ({ streamIndex, outputIndex }) => (streamIndex === videoStreamIndex ? getVideoEncodeArgs(outputIndex) : undefined),
+      ...(getAudioEncodeArgs && { getAudioArgs: ({ outputIndex }) => getAudioEncodeArgs(outputIndex) }),
     });
 
     const ffmpegArgs = [
@@ -563,7 +555,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
 
       ...getVideoTimescaleArgs(videoTimebase),
 
-      ...(hasBFrames ? ['-bf', String(hasBFrames)] : []),
+      ...encodeArgs,
 
       ...getExperimentalArgs(ffmpegExperimental),
 
@@ -571,7 +563,11 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     ];
 
     appendFfmpegCommandLog(ffmpegArgs);
-    await runFfmpeg(ffmpegArgs);
+    if (onProgress) {
+      logStdoutStderr(await runFfmpegWithProgress({ ffmpegArgs, duration: cutTo - cutFrom, onProgress }));
+    } else {
+      await runFfmpeg(ffmpegArgs);
+    }
   }, [appendFfmpegCommandLog, filePath]);
 
   const cutMultiple = useCallback(async ({
@@ -613,6 +609,10 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     invariant(filePath != null);
     await assertFileExists(filePath);
 
+    if (encodePreset != null && !(await isEncoderAvailable(encodePreset.videoEncoder))) {
+      throw new UserFacingError(i18n.t('The FFmpeg used by LosslessCut does not have the "{{encoder}}" encoder, which is needed for the {{preset}} preset.', { encoder: encodePreset.videoEncoder, preset: encodePreset.name }));
+    }
+
     const chaptersPath = await writeChaptersFfmetadata(outputDir, chapters);
 
     // This function will either call losslessCutSingle (if no smart cut enabled)
@@ -648,6 +648,33 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
           return match ? [match] : [];
         });
 
+      // used when the final output file was produced by encoding or concat, because they don't transfer the timestamps of the segment
+      const transferSegmentTimestamps = async () => transferTimestamps({ inPath: filePath, outPath: finalOutPath, cutFrom: desiredCutFrom, cutTo, duration: isDurationValid(fileDuration) ? fileDuration : undefined, treatInputFileModifiedTimeAsStart, treatOutputFileModifiedTimeAsStart });
+
+      if (encodePreset != null) {
+        const [videoStream] = getRealVideoStreams(streamsToCopyFromMainFile);
+        if (videoStream == null) throw new UserFacingError(i18n.t('The {{preset}} preset needs a video track.', { preset: encodePreset.name }));
+        invariant(outFormat != null);
+        console.log('Encode preset: cutting/encoding the whole segment', encodePreset.name, { desiredCutFrom, cutTo });
+        await cutEncodeSmartPart({
+          cutFrom: desiredCutFrom,
+          cutTo,
+          outPath: finalOutPath,
+          outFormat,
+          getVideoEncodeArgs: encodePreset.getVideoArgs,
+          getAudioEncodeArgs: encodePreset.getAudioArgs,
+          videoTimebase: getVideoTimebase(videoStream),
+          allFilesMeta,
+          // the presets' formats are for video and audio only, so leave out e.g. subtitles and other video tracks
+          copyFileStreams: [{ path: filePath, streamIds: streamsToCopyFromMainFile.filter((stream) => stream.index === videoStream.index || stream.codec_type === 'audio').map((stream) => stream.index) }],
+          videoStreamIndex: videoStream.index,
+          ffmpegExperimental,
+          onProgress: (progress) => onSingleProgress(i, progress),
+        });
+        await transferSegmentTimestamps();
+        return { path: finalOutPath, created: true };
+      }
+
       const sourceCodecParams = await getCodecParams({ path: filePath, fileDuration, streams: streamsToCopyFromMainFile });
       const { videoStream, videoTimebase } = sourceCodecParams;
 
@@ -667,11 +694,28 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
         invariant(sourceCodecParams.videoTimebase != null);
         invariant(filePath != null);
         invariant(outFormat != null);
-        await cutEncodeSmartPart({ cutFrom, cutTo, outPath, outFormat, videoCodec, videoBitrate: encCustomBitrate != null ? encCustomBitrate * 1000 : sourceCodecParams.videoBitrate, videoStreamIndex: videoStream.index, videoTimebase: sourceCodecParams.videoTimebase, allFilesMeta, copyFileStreams: copyFileStreamsFiltered, ffmpegExperimental, hasBFrames: sourceCodecParams.videoStream.has_b_frames });
+        const videoBitrate = encCustomBitrate != null ? encCustomBitrate * 1000 : sourceCodecParams.videoBitrate;
+        const hasBFrames = sourceCodecParams.videoStream.has_b_frames;
+        await cutEncodeSmartPart({
+          cutFrom,
+          cutTo,
+          outPath,
+          outFormat,
+          getVideoEncodeArgs: (outputIndex) => [
+            `-c:${outputIndex}`, videoCodec,
+            `-b:${outputIndex}`, String(videoBitrate),
+            // seems like ffmpeg handles this itself well when encoding same source file
+            // ...(videoLevel != null ? [`-level:${outputIndex}`, videoLevel] : []),
+            // ...(videoProfile != null ? [`-profile:${outputIndex}`, videoProfile] : []),
+          ],
+          encodeArgs: hasBFrames ? ['-bf', String(hasBFrames)] : [],
+          videoStreamIndex: videoStream.index,
+          videoTimebase: sourceCodecParams.videoTimebase,
+          allFilesMeta,
+          copyFileStreams: copyFileStreamsFiltered,
+          ffmpegExperimental,
+        });
       }
-
-      // used when the final output file was produced by encoding or concat, because they don't transfer the timestamps of the segment
-      const transferSegmentTimestamps = async () => transferTimestamps({ inPath: filePath, outPath: finalOutPath, cutFrom: desiredCutFrom, cutTo, duration: isDurationValid(fileDuration) ? fileDuration : undefined, treatInputFileModifiedTimeAsStart, treatOutputFileModifiedTimeAsStart });
 
       const cutEncodeWholePart = async () => {
         await cutEncodeSmartPartWrapper({ cutFrom: desiredCutFrom, cutTo, outPath: finalOutPath });
@@ -745,7 +789,7 @@ function useFfmpegOperations({ filePath, treatInputFileModifiedTimeAsStart, trea
     } finally {
       if (chaptersPath) await tryDeleteFiles([chaptersPath]);
     }
-  }, [shouldSkipExistingFile, isEncoding, filePath, lossyMode, losslessCutSingle, cutEncodeSmartPart, encCustomBitrate, concatFiles, treatInputFileModifiedTimeAsStart, treatOutputFileModifiedTimeAsStart]);
+  }, [shouldSkipExistingFile, isEncoding, filePath, encodePreset, lossyMode, losslessCutSingle, cutEncodeSmartPart, encCustomBitrate, concatFiles, treatInputFileModifiedTimeAsStart, treatOutputFileModifiedTimeAsStart]);
 
   const concatCutSegments = useCallback(async ({ customOutDir, outFormat, segmentPaths, ffmpegExperimental, onProgress, preserveMovData, movFastStart, chapterNames, preserveMetadataOnMerge, mergedOutFilePath }: {
     customOutDir: string | undefined,

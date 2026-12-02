@@ -29,6 +29,7 @@ import type { UseSegments } from '../hooks/useSegments';
 import ExportSheet from './ExportSheet';
 import ToggleExportConfirm from './ToggleExportConfirm';
 import type { LossyMode } from '../../../main';
+import type { EncodePreset } from '../encodePresets';
 import AnimatedTr from './AnimatedTr';
 import type { Frame } from '../ffmpeg';
 import type { FindNearestKeyframeTime } from '../hooks/useKeyframes';
@@ -140,6 +141,7 @@ function ExportConfirm({
   toggleSettings,
   outputPlaybackRate,
   lossyMode,
+  encodePreset,
   neighbouringKeyFrames,
   findNearestKeyFrameTime,
 } : {
@@ -170,6 +172,7 @@ function ExportConfirm({
   toggleSettings: () => void,
   outputPlaybackRate: number,
   lossyMode: LossyMode | undefined,
+  encodePreset: EncodePreset | undefined,
   neighbouringKeyFrames: Frame[],
   findNearestKeyFrameTime: FindNearestKeyframeTime,
 }) {
@@ -205,7 +208,7 @@ function ExportConfirm({
   const notices = useMemo(() => {
     const specific: Record<'exportMode' | 'problematicStreams' | 'movFastStart' | 'preserveMovData' | 'smartCut' | 'cutMode' | 'avoidNegativeTs' | 'overwriteOutput', Notice | undefined> = {
       exportMode: effectiveExportMode === 'segments_to_chapters' ? { text: i18n.t('Segments to chapters mode is active, this means that the file will not be cut. Instead chapters will be created from the segments.') } : undefined,
-      problematicStreams: areWeCuttingProblematicStreams ? { warning: true, text: <Trans>Warning: Cutting thumbnail tracks is known to cause problems. Consider disabling track {{ trackNumber: mainCopiedThumbnailStreams[0] ? mainCopiedThumbnailStreams[0].index + 1 : 0 }}.</Trans> } : undefined,
+      problematicStreams: areWeCuttingProblematicStreams && encodePreset == null ? { warning: true, text: <Trans>Warning: Cutting thumbnail tracks is known to cause problems. Consider disabling track {{ trackNumber: mainCopiedThumbnailStreams[0] ? mainCopiedThumbnailStreams[0].index + 1 : 0 }}.</Trans> } : undefined,
       movFastStart: isMov && isIpod && !movFastStart ? { warning: true, text: t('For the ipod format, it is recommended to activate this option') } : undefined,
       preserveMovData: isMov && isIpod && preserveMovData ? { warning: true, text: t('For the ipod format, it is recommended to deactivate this option') } : undefined,
       smartCut: areWeCutting && needSmartCut ? { warning: true, text: t('Smart cut is experimental and will not work on all files.') } : undefined,
@@ -235,7 +238,11 @@ function ExportConfirm({
       generic.push({ text: t('Exporting whole file without cutting, because there are no segments to export.') });
     }
 
-    if (hvc1NeededStreams.length > 0) {
+    if (encodePreset != null) {
+      generic.push({ text: t('The {{preset}} preset re-encodes the video, so the export is not lossless and is slower, but the cuts are frame accurate. Only the first video track and the audio tracks are exported.', { preset: encodePreset.name }) });
+    }
+
+    if (hvc1NeededStreams.length > 0 && encodePreset == null) {
       generic.push({ warning: true, text: t('Track {{trackNumbers}} is HEVC without the "{{tag}}" codec tag, so it may not play on Apple devices (QuickTime, Safari, iOS). You can set the tag in the track editor.', { trackNumbers: hvc1NeededStreams.map((s) => s.index + 1).join(', '), tag: 'hvc1' }) });
     }
 
@@ -247,7 +254,7 @@ function ExportConfirm({
       if (outputPlaybackRate !== 1) {
         generic.push({ warning: true, text: t('Adjusting the output FPS and cutting at the same time will cause incorrect cuts. Consider instead doing it in two separate steps.') });
       }
-      if (keyframesEnabled && haveSegmentWithProblematicKeyframe) {
+      if (keyframesEnabled && haveSegmentWithProblematicKeyframe && encodePreset == null) {
         generic.push({ warning: true, text: t('A segment may result in an unexpectedly long output file length after exporting, because your video file doesn\'t have any keyframes near the start time of the segment you\'re trying to cut.'), url: troubleshootingUrl });
       }
     }
@@ -257,7 +264,7 @@ function ExportConfirm({
       specific,
       totalNum: generic.filter((n) => n.warning).length + Object.values(specific).filter((n) => n?.warning).length,
     };
-  }, [effectiveExportMode, areWeCuttingProblematicStreams, mainCopiedThumbnailStreams, isMov, isIpod, movFastStart, t, preserveMovData, areWeCutting, needSmartCut, isEncoding, keyframeCut, enableOverwriteOutput, simpleMode, willMerge, avoidNegativeTs, outFormat, outputPlaybackRate, keyframesEnabled, haveSegmentWithProblematicKeyframe, hvc1NeededStreams]);
+  }, [effectiveExportMode, areWeCuttingProblematicStreams, mainCopiedThumbnailStreams, isMov, isIpod, movFastStart, t, preserveMovData, areWeCutting, needSmartCut, isEncoding, keyframeCut, enableOverwriteOutput, simpleMode, willMerge, avoidNegativeTs, outFormat, outputPlaybackRate, keyframesEnabled, haveSegmentWithProblematicKeyframe, hvc1NeededStreams, encodePreset]);
 
   const exportModeDescription = useMemo(() => ({
     segments_to_chapters: t('Don\'t cut the file, but instead export an unmodified original which has chapters generated from segments'),
@@ -607,7 +614,7 @@ function ExportConfirm({
                 </>
               )}
 
-              {areWeCutting && (
+              {areWeCutting && encodePreset == null && (
                 <>
                   <AnimatedTr>
                     <td>
@@ -640,7 +647,19 @@ function ExportConfirm({
               )}
 
 
-              {isEncoding && (
+              {encodePreset != null && (
+                <AnimatedTr>
+                  <td>
+                    {t('Encode preset')}
+                  </td>
+                  <td>
+                    {encodePreset.name} ({encodePreset.description})
+                  </td>
+                  <td />
+                </AnimatedTr>
+              )}
+
+              {isEncoding && encodePreset == null && (
                 <AnimatedTr>
                   <td>
                     {t('Smart cut auto detect bitrate')}
